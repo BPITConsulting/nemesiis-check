@@ -1,5 +1,6 @@
 // NemesIIS (CVE-2026-142748): HIGH tier of hunt_iis_logs.py for Microsoft Sentinel / Defender (W3CIISLog), except
-// sid7709908 (full chain): IIS strips its WinSxS/\.. markers from the logged stem.
+// sid7709908 (full chain) and ET sid2072931/2072932: IIS strips their WinSxS, \.. and ../ markers from the logged stem.
+// Azure:AppGwV3-v5 matches raw bytes, which a text table cannot hold; its Front Door v5 twin (azure5) runs here.
 // Covers only requests that reached IIS. http.sys rejects most encoded CR/LF/NUL/%u breakouts with 400 and logs
 // them only in C:\Windows\System32\LogFiles\HTTPERR (not in W3CIISLog): run hunt_iis_logs.py there too.
 // IIS writes the stem decoded once ('+' = space) and the query raw; decoding again matches Azure WAF's 2x UrlDecode.
@@ -8,6 +9,12 @@
 // RE2 only: no lookaround, backreferences or possessive quantifiers. Input is lowercased like Azure Front Door.
 // Time range: the query time picker.
 let rx_azure = @"([\x22\x{93}\x{94}\x{201c}\x{201d}\x{ff02}]|\x{e2}\x{20ac}\x{153}|\x{ef}\x{bc}\x{201a}|%u(0022|201[cd]|ff02))[\x09-\x0d\x20]*(,|\x{ff0c}|%u(002|ff0)c)[\x09-\x0d\x20]*([0-9\x{ff10}-\x{ff19}]|%u(003|ff1)[0-9])+((u|%u00[57]5)?([ils]|%u00([46][9c]|[57]3))|[%&]|%u002[56])?[\x09-\x0d\x20]*([)\x{ff09}]|%u(002|ff0)9)[\x09-\x0d\x20]*([\x00\x0a\x0d\x{85}\x{2028}\x{2029}]|[\x{c2}\x{e2}]\x{2026}|\x{e2}\x{20ac}[\x{a8}\x{a9}]|%u(000[0ad]|0085|202[89]))";
+let rx_afd5_1 = @"([\x22\x{93}\x{94}]|\x{201c}|\x{201d}|\x{ff02}|%u(0022|201[cd]|ff02))([\x09-\x0d\x20]|\x{0085}|\x{00a0}|\x{1680}|\x{e2}\x{80}[\x{80}-\x{8b}]|\x{2028}|\x{2029}|\x{202f}|\x{205f}|\x{3000}|%u(00(0[9a-d]|20|85|a0)|1680|20(0[0-9ab]|2[89f]|5f)|3000)| _(\x{2028}|%u2028))*(,|\x{ff0c}|%u(002|ff0)c)";
+let rx_afd5_2 = @"(,|\x{ff0c}|%u(002|ff0)c)([\x09-\x0d\x20]|\x{0085}|\x{00a0}|\x{1680}|\x{e2}\x{80}[\x{80}-\x{8b}]|\x{2028}|\x{2029}|\x{202f}|\x{205f}|\x{3000}|%u(00(0[9a-d]|20|85|a0)|1680|20(0[0-9ab]|2[89f]|5f)|3000))*(([0-9]|\x{ff10}|\x{ff11}|\x{ff12}|\x{ff13}|\x{ff14}|\x{ff15}|\x{ff16}|\x{ff17}|\x{ff18}|\x{ff19}|%u(003|ff1)[0-9])+|(&|\x{ff06})(h|\x{ff28}|\x{ff48})([0-9]|\x{ff10}|\x{ff11}|\x{ff12}|\x{ff13}|\x{ff14}|\x{ff15}|\x{ff16}|\x{ff17}|\x{ff18}|\x{ff19}|%u(003|ff1)[0-9]|[a-f]|\x{ff21}|\x{ff22}|\x{ff23}|\x{ff24}|\x{ff25}|\x{ff26}|\x{ff41}|\x{ff42}|\x{ff43}|\x{ff44}|\x{ff45}|\x{ff46})+)u?[sil]?($|[^0-9a-z_])";
+let rx_afd5_3 = @"[^0-9a-z_]([0-9a-z_]{5})?([0-9]|\x{ff10}|\x{ff11}|\x{ff12}|\x{ff13}|\x{ff14}|\x{ff15}|\x{ff16}|\x{ff17}|\x{ff18}|\x{ff19}|%u(003|ff1)[0-9]|[a-h]|\x{ff21}|\x{ff22}|\x{ff23}|\x{ff24}|\x{ff25}|\x{ff26}|\x{ff41}|\x{ff42}|\x{ff43}|\x{ff44}|\x{ff45}|\x{ff46}|u?([sil]|\x{ff2c}|\x{ff4c}|%uff[24]c|%u00([46][9c]|[57]3))|[%&]|%u002[56])+([\x09-\x0d\x20]|\x{0085}|\x{00a0}|\x{1680}|\x{e2}\x{80}[\x{80}-\x{8b}]|\x{2028}|\x{2029}|\x{202f}|\x{205f}|\x{3000}|%u(00(0[9a-d]|20|85|a0)|1680|20(0[0-9ab]|2[89f]|5f)|3000))*([)]|\x{ff09}|%u(002|ff0)9)";
+let rx_afd5_4 = @"([)]|\x{ff09}|%u(002|ff0)9)([\x09-\x0d\x20]|\x{0085}|\x{00a0}|\x{1680}|\x{e2}\x{80}[\x{80}-\x{8b}]|\x{2028}|\x{2029}|\x{202f}|\x{205f}|\x{3000}|%u(00(0[9a-d]|20|85|a0)|1680|20(0[0-9ab]|2[89f]|5f)|3000))*(\x{85}|((\x{ff1a})?(\x27|\x{2018}|\x{2019}|\x{ff07}|rem |\x{ff32}\x{ff45}\x{ff4d} |\x{ff52}\x{ff45}\x{ff4d} ).*)?([\x00\x0d\x0a]|\x{0085}|\x{2028}|\x{2029}|%u(000[0ad]|0085|202[89])))";
+let rx_afdc = @"([\x22\x{93}\x{94}]|\x{201c}|\x{201d}|\x{ff02}|%u(0022|201[cd]|ff02))[\x09-\x0d\x20]*(,|\x{ff0c}|%u(002|ff0)c)[\x09-\x0d\x20]*([0-9]|\x{ef}\x{bc}[\x{90}-\x{99}]|%u(003|ff1)[0-9])+(u|%u00[57]5)?([sil%&]|%u00([46][9c]|[57]3|2[56]))?[\x09-\x0d\x20]*([)]|\x{ef}\x{bc}\x{89}|%u(002|ff0)9)[\x09-\x0d\x20]*([\x00\x0d\x0a]|\x{c2}?\x{85}|\x{e2}\x{80}[\x{a8}\x{a9}]|%u(000[0ad]|0085|202[89]))";
+let rx_certfr = @"(?s)([\x{201c}\x{201d}\x{ff02}]|\x{e2}\x{20ac}\x{0153}|\x{ef}\x{bc}\x{201a}).*([\x{2028}\x{2029}]|\x{e2}\x{20ac}[\x{a8}\x{a9}])";
 let rx_vbsub = @"(?s)shared[\x09-\x0d\x20]+sub[^0-9a-z_](.*[^0-9a-z_])?end[\x09-\x0d\x20]+sub";
 let rx_noncanon = @"[/\x5c]([.][.]\x20+|[.]{3,}\x20*)[/\x5c]";
 let rx_uquote = @"[\x{201c}\x{201d}\x{ff02}]";
@@ -21,8 +28,12 @@ W3CIISLog
 | extend uri = strcat(path, iff(isempty(q2), "", strcat("?", tolower(q2))))
 | extend rawuri = tolower(strcat(csUriStem, iff(isempty(q), "", strcat("?", q))))
 | extend azure = uri matches regex rx_azure or rawuri matches regex rx_azure
+| extend azure5 = (uri matches regex rx_afd5_1 and uri matches regex rx_afd5_2 and uri matches regex rx_afd5_3 and uri matches regex rx_afd5_4)
+    or (rawuri matches regex rx_afd5_1 and rawuri matches regex rx_afd5_2 and rawuri matches regex rx_afd5_3 and rawuri matches regex rx_afd5_4)
+| extend azure = azure or azure5 or uri matches regex rx_afdc or rawuri matches regex rx_afdc
+| extend certfr = uri matches regex rx_certfr
 | extend vbsub = uri matches regex rx_vbsub
 | extend codeinj = path matches regex rx_noncanon and path matches regex rx_uquote and path matches regex @"\x{2028}" and path matches regex rx_vb
-| where azure or vbsub or codeinj
-| project TimeGenerated, Computer, sSiteName, cIP, csMethod, csUriStem, csUriQuery, scStatus, scSubStatus, csUserAgent, azure, vbsub, codeinj
+| where azure or certfr or vbsub or codeinj
+| project TimeGenerated, Computer, sSiteName, cIP, csMethod, csUriStem, csUriQuery, scStatus, scSubStatus, csUserAgent, azure, certfr, vbsub, codeinj
 | sort by TimeGenerated asc

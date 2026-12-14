@@ -1,5 +1,5 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0' }
-# Get-FixedBuild against every MSRC affectedProduct row for CVE-2026-142748 (API and CVRF, 2026-12-08: 21 rows).
+# Get-FixedBuild against every MSRC affectedProduct row for CVE-2026-142748 (API, revision 2.1 of 2026-12-09: 20 rows; the Windows 11 23H2 row was withdrawn).
 
 BeforeDiscovery {
     $script:Msrc = @'
@@ -18,7 +18,6 @@ Windows 10 version 22H2,19045,3.5 AND 4.8,KB5137288,2.0.50727.9192 4.8.4813.0
 Windows 10 version 22H2,19045,3.5 AND 4.8.1,KB5137285,2.0.50727.9192 4.8.9366.0
 Windows Server 2022,20348,3.5 AND 4.8,KB5137287,2.0.50727.9192 4.8.4813.0
 Windows Server 2022,20348,3.5 AND 4.8.1,KB5137284,2.0.50727.9192 4.8.9366.0
-Windows 11 version 23H2,22631,3.5 AND 4.8.1,KB5137286,2.0.50727.9192 4.8.9366.0
 Windows 11 version 24H2,26100,3.5 AND 4.8.1,KB5137282,2.0.50727.9192 4.8.9366.0
 Windows Server 2025,26100,3.5 AND 4.8.1,KB5137282,2.0.50727.9192 4.8.9366.0
 Windows 11 version 25H2,26200,3.5 AND 4.8.1,KB5137282,2.0.50727.9192 4.8.9366.0
@@ -53,7 +52,7 @@ Windows 11 version 26H1,28000,4.8.1,KB5137297,4.8.9366.0
             $x = [version]$f
             $f; "$($x.Major).$($x.Minor).$($x.Build - 1).$($x.Revision)"; "$($x.Major).$($x.Minor).$($x.Build).$($x.Revision + 1)"; "$($x.Major).$($x.Minor).$($x.Build + 1).0"
         }) + '4.6.1590.0', '4.8.3761.0', '4.8.9032.0', '4.8.9266.0', '4.8.10000.0', '4.0.30319.42000', '1.1.4322.573', '2.0.50727.4927'
-    $osBuilds = @($Msrc.OsBuild | Sort-Object -Unique) + 0, 9200, 9600, 10240, 17134, 18363, 22000, 22621, 26400
+    $osBuilds = @($Msrc.OsBuild | Sort-Object -Unique) + 0, 9200, 9600, 10240, 17134, 18363, 22000, 22621, 22631, 26400
     $script:Matrix = foreach ($b in $osBuilds) { foreach ($s in $sample | Sort-Object -Unique) { @{ OsBuild = [int]$b; Dll = $s; Expected = Get-Expected $b $s } } }
     $script:RowCases = foreach ($r in $Msrc) { foreach ($f in $r.Fixed -split ' ') { @{ Platform = $r.Platform; Product = $r.Product; KB = $r.KB; OsBuild = [int]$r.OsBuild; Fixed = $f } } }
 }

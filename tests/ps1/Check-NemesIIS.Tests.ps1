@@ -40,11 +40,11 @@ BeforeAll {
     function Invoke-Check([hashtable]$o) {
         $c = @{ Build = '26100'; Dll = '4.8.9266.0'; Loaded = $null; ModulesDenied = $false; Iis = $true; Svc = $true; Cim = $true
                 Comp = @{ W3SVC = 1; ASPNET45 = 1; NetFxExtensibility45 = 1 }; Handlers = 25; ConfigDenied = $false
-                NoDll = $false; Reboot = $false; HotFix = @(); HotFixDenied = $false }
+                NoDll = $false; Reboot = $false; HotFix = @(); HotFixDenied = $false; Ubr = 1 }
         foreach ($k in $o.Keys) { $c[$k] = $o[$k] }
         if (-not $c.Loaded) { $c.Loaded = $c.Dll }
 
-        Mock Get-ItemProperty { [pscustomobject]@{ CurrentBuildNumber = $c.Build; UBR = 1; ProductName = 'Mock Registry ProductName' } } -ParameterFilter { "$Path" -like '*\Windows NT\CurrentVersion' }
+        Mock Get-ItemProperty { [pscustomobject]@{ CurrentBuildNumber = $c.Build; UBR = $c.Ubr; InstallationType = 'Server'; ProductName = 'Mock Registry ProductName' } } -ParameterFilter { "$Path" -like '*\Windows NT\CurrentVersion' }
         Mock Get-ItemProperty { [pscustomobject]@{ MajorVersion = 10; MinorVersion = 0 } } -ParameterFilter { "$Path" -like '*\InetStp' }
         Mock Get-ItemProperty { if ($c.Comp) { [pscustomobject]$c.Comp } } -ParameterFilter { "$Path" -like '*\InetStp\Components' }
         Mock Get-CimInstance { if ($c.Cim) { [pscustomobject]@{ Caption = 'Mock CIM Caption' } } }
@@ -114,6 +114,27 @@ Describe 'Verdicts on mocked hosts' -Skip:(-not $OnWindows) {
         $r.Text | Should -Not -Match ':\s*\{\s*\}'
     }
 
+    It 'CVE-2026-105519 field <Iis> leaves verdict <Verdict> (exit <Exit>) unchanged' -ForEach @(
+        @{ Exit = 1; Verdict = 'VULNERABLE_UNPATCHED'; Iis = 'INSTALLED'; Mock = @{ Ubr = 34034 } }
+        @{ Exit = 1; Verdict = 'VULNERABLE_UNPATCHED'; Iis = 'MISSING';   Mock = @{ Ubr = 33000 } }
+        @{ Exit = 0; Verdict = 'PATCHED';              Iis = 'MISSING';   Mock = @{ Dll = '4.8.9366.0'; HotFix = 'KB5137282' } }
+        @{ Exit = 0; Verdict = 'PATCHED';              Iis = 'REVIEW';    Mock = @{ Dll = '4.8.9366.0'; Ubr = 34029 } }
+        @{ Exit = 0; Verdict = 'PATCHED';              Iis = 'INSTALLED'; Mock = @{ Dll = '4.8.9366.0'; HotFix = 'KB5137282', 'KB5143588'; Ubr = 33922 } }
+        @{ Exit = 2; Verdict = 'NO_FIX_AVAILABLE_REVIEW'; Iis = 'NO_FIX_LISTED'; Mock = @{ Build = '9600'; Dll = '4.8.4811.0' } }
+    ) {
+        $r = Invoke-Check $Mock
+        $r.J.IisFixCVE2026105519 | Should -Be $Iis
+        $r.J.Verdict | Should -Be $Verdict
+        $r.Exit | Should -Be $Exit
+        $r.J.InstalledFixKBs | Should -Be (@($Mock.HotFix | Where-Object { $_ -like 'KB5137*' }) -join ',')
+    }
+
+    It 'CVE-2026-105519 field is null without IIS' {
+        $r = Invoke-Check @{ Iis = $false; Svc = $false }
+        $r.J.IisFixCVE2026105519 | Should -BeNullOrEmpty
+        $r.Text | Should -Match '"IisFixCVE2026105519":\s*null'
+    }
+
     It 'non-admin network logon: no false PATCHED/NOT_AFFECTED, unreadable data flagged' {
         $r = Invoke-Check @{ Svc = $false; Cim = $false; ConfigDenied = $true; HotFixDenied = $true; ModulesDenied = $true }
         $r.J.Verdict | Should -Be 'VULNERABLE_UNPATCHED'
@@ -137,6 +158,6 @@ Describe 'Verdicts on mocked hosts' -Skip:(-not $OnWindows) {
         $r.J.Sites[0].Applications[0].HttpRuntimeTargetFramework | Should -Be '4.8'
         $r.J.Sites[0].Applications[0].SystemWebStatus | Should -Be 'NO_MSRC_FIX'
         $r.J.PSObject.Properties.Name | Should -Be 'TimestampUtc', 'Host', 'OS', 'PSVersion', 'Elevated', 'IISVersion', 'W3SVC', 'AspNetComponents', 'AspNetHandlers',
-            'AspNetInUse', 'LoadedSystemWeb', 'SystemWeb', 'RebootPending', 'InstalledFixKBs', 'Sites', 'SitesError', 'Verdict'
+            'AspNetInUse', 'LoadedSystemWeb', 'SystemWeb', 'RebootPending', 'InstalledFixKBs', 'IisFixCVE2026105519', 'Sites', 'SitesError', 'Verdict'
     }
 }

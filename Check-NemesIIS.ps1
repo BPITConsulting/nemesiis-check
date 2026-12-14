@@ -9,6 +9,8 @@
     UNKNOWN (3)                  required data unreadable (not elevated, no System.Web.dll, w3wp modules unreadable)
     PATCHED_PENDING_RESTART (4)  patched on disk; reboot pending or a w3wp still has an older System.Web loaded
   Unreadable data: SitesError set, AspNetHandlers/AspNetInUse null, W3SVC or LoadedSystemWeb.Version UNREADABLE, InstalledFixKBs QUERY_FAILED.
+  IisFixCVE2026105519 (informational, not part of Verdict): the separate 10 Dec 2026 IIS out-of-band update for CVE-2026-105519.
+    INSTALLED, MISSING, REVIEW (UBR in the hotpatch band and no CVE-2026-105519 hotpatch KB listed), NO_FIX_LISTED; null without IIS or a readable UBR.
   Fleet (remote exit code is lost; unreachable hosts produce no row):
     Invoke-Command -ComputerName (Get-Content hosts.txt) -FilePath .\Check-NemesIIS.ps1 | ConvertFrom-Json |
         Select-Object Host, Verdict, OS, InstalledFixKBs | Export-Csv nemesiis.csv -NoTypeInformation
@@ -24,7 +26,7 @@ function Get-FixedBuild([version]$v, [int]$osBuild) {
         14393 { '2.0.50727.8990', '4.7.4152.0', '4.8.4813.0', '' }
         17763 { '2.0.50727.9077', '4.7.4152.0', '4.8.4813.0', '' }
         { $_ -in 19044, 19045, 20348 } { '2.0.50727.9192', '', '4.8.4813.0', '4.8.9366.0' }
-        { $_ -in 22631, 26100, 26200, 28000 } { '2.0.50727.9192', '', '', '4.8.9366.0' }
+        { $_ -in 26100, 26200, 28000 } { '2.0.50727.9192', '', '', '4.8.9366.0' }
         26300 { '2.0.50727.9192', '', '', '4.8.10011.0' }
     }
     # 4.8 file builds: 4.8 below 9000, 4.8.1 from 9000; 10000+ is the 26H2 servicing line of 4.8.1.
@@ -32,13 +34,30 @@ function Get-FixedBuild([version]$v, [int]$osBuild) {
         if ($v.Build -lt 9000) { 2 } elseif ($v.Build -lt 10000 -or $osBuild -eq 26300) { 3 } }
     if ($row -and $null -ne $i -and $row[$i]) { $row[$i] } else { $null }
 }
+function Get-IisOobStatus([int]$osBuild, [int]$ubr, [bool]$server, $hotfix) {
+    # MSRC CVE-2026-105519 fixed UBR: cumulative line, then hotpatch line. Hotpatch-fixed builds sit below the unfixed December
+    # cumulative build, so between the two only the hotpatch KB decides. A cumulative KB counts only once the UBR shows it.
+    $fix = switch ($osBuild) {
+        14393 { 9784 }
+        17763 { 9625 }
+        { $_ -in 19044, 19045 } { 7943 }
+        20348 { 6019 }
+        26100 { if ($server) { 34034, 33922 } else { 10251, 10187 } }
+        { $_ -in 26200, 26300 } { 10251, 10187 }
+        28000 { 3782 }
+    }
+    if (-not $fix) { 'NO_FIX_LISTED' }
+    elseif ($ubr -ge $fix[0]) { 'INSTALLED' }
+    elseif (@($fix).Count -gt 1 -and $ubr -ge $fix[1]) { if (@($hotfix | Where-Object { $_ -in 'KB5143587', 'KB5143588' }).Count) { 'INSTALLED' } else { 'REVIEW' } }
+    else { 'MISSING' }
+}
 function Get-FileVersion($vi) { [version]"$($vi.FileMajorPart).$($vi.FileMinorPart).$($vi.FileBuildPart).$($vi.FilePrivatePart)" }
 
 $nt     = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue
 $build  = [int]$nt.CurrentBuildNumber
 # Caption only: Win32_OperatingSystem is denied to non-admin network logons.
 $os     = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
-$fixKbs = 'KB5134786', 'KB5137282', 'KB5137284', 'KB5137285', 'KB5137286', 'KB5137287', 'KB5137288',
+$fixKbs = 'KB5134786', 'KB5137282', 'KB5137284', 'KB5137285', 'KB5137287', 'KB5137288',
           'KB5137289', 'KB5137290', 'KB5137295', 'KB5137297', 'KB5137299', 'KB5138063'
 
 $dlls = foreach ($f in Get-ChildItem "$env:WINDIR\Microsoft.NET\Framework*\v*\System.Web.dll",
@@ -92,7 +111,10 @@ if ($w3svc) {
 
 $reboot = (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or
           (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')
-$kbs = try { @(Get-HotFix -ErrorAction Stop | Where-Object HotFixID -in $fixKbs | ForEach-Object HotFixID) } catch { @('QUERY_FAILED') }
+$hotfixFailed = $false
+$hotfix = @(try { Get-HotFix -ErrorAction Stop | ForEach-Object HotFixID } catch { $hotfixFailed = $true })
+$kbs = if ($hotfixFailed) { @('QUERY_FAILED') } else { @($hotfix | Where-Object { $_ -in $fixKbs }) }
+$oob = if ($w3svc -and $build -and $null -ne $nt.UBR) { Get-IisOobStatus $build $nt.UBR ($nt.InstallationType -ne 'Client') $hotfix } else { $null }
 # Old System.Web stays mapped in running workers until recycle.
 $loaded = @(Get-Process w3wp -ErrorAction SilentlyContinue | ForEach-Object {
     $p = $_
@@ -135,6 +157,7 @@ $verdict = if (-not $w3svc) { 'NOT_AFFECTED_PLATFORM' }
     SystemWeb        = @($dlls)
     RebootPending    = $reboot
     InstalledFixKBs  = $kbs -join ','
+    IisFixCVE2026105519 = $oob
     Sites            = $sites
     SitesError       = $sitesError
     Verdict          = $verdict

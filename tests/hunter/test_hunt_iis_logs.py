@@ -31,13 +31,26 @@ PER_REGEX = {
     "AppGwModSec[8]": (Q + b",1)%0a", FWQ + b",1)%0a"),
     "AppGwModSec[9]": (FWQ + b",1)%0a", Q + b",1)%0a"),
     "FrontDoor": (b"%uFF02%uFF0C%uFF11%uFF09%u2029", b"%uFF02%uFF0C%uFF11%uFF09x"),
+    "FrontDoorClassic": (b"%u0022%uff0c12U%20%29%0d%u2028", b"%u0022%uff0c12U%20%29x%u2028"),
 }
-NO_BREAKOUT = [b'",1)x', b'"x",12)', b'%22,1)', b",1)%0a", b'"a,1)%0a', b'",)%0a', b'",1%0a', b"%u0022,1)%u2027",
+# Azure v5.0 AND-ed rules: shapes the 8 Dec rules miss (VB comment, &H literal, line continuation, REM), with near misses
+V5 = {
+    b"\"%2C1)'c%0A": {"Azure:AppGwV3-v5", "Azure:FrontDoor-v5"},
+    b'",&H1F)%0a': {"Azure:AppGwV3-v5", "Azure:FrontDoor-v5"},
+    b'"%20_%E2%80%A8,1)%0a': {"Azure:AppGwV3-v5", "Azure:FrontDoor-v5"},
+    b'",1)%EF%BC%9Arem%20x%0a': {"Azure:FrontDoor-v5"},
+    b'",1)%20rem%20x%0a': {"Azure:AppGwV3-v5", "Azure:FrontDoor-v5"},
+    b"%93,1)'c%0a": {"Azure:AppGwV3-v5", "Azure:FrontDoor-v5"},
+    b"\xc2\x93,1)'c%0a": {"Azure:FrontDoor-v5"},  # AppGw v5 takes only a lone (non-UTF-8) 0x93 byte as a quote
+    b"\",1)'c": set(), b"\",x)'c%0a": set(), b"\"x,1)'c%0a": set(), b",1)'c%0a": set(), b'",&Hz)%0a': set(),
+}
+NO_BREAKOUT = [b'",1)x', b'?a="a",1)', b"?t=He+said+%22hi%22%2C+1)+ok%0Anext", b'"x",12)', b'%22,1)', b",1)%0a", b'"a,1)%0a', b'",)%0a', b'",1%0a', b"%u0022,1)%u2027",
                b"%u0022%u002c%u0031%u0029", Q + b"hello" + Q + b",+vol+2)%0A"]
 TOKENS = [b'"', b"\x93", b"\x94", b"%22", b"%2522", b"%E2%80%9C", b"%EF%BC%82", b"%u0022", b"%u201C", b"%uff02", b",",
           b"%2C", b"%u002c", b"%EF%BC%8C", b"1", b"%u0031", b"%EF%BC%91", b"u", b"I", b"%u0069", b"%u0055", b"%", b"&",
           b"%u0025", b"%20", b"+", b"%0b", b"\t", b")", b"%u0029", b"%EF%BC%89", b"%0a", b"%0D", b"%00", b"%C2%85",
-          b"\x85", b"%E2%80%A8", b"%u2029", b"%u000A", b"x", b"/", b"..", b"shared", b"sub", b"end", b"SUB"]
+          b"\x85", b"%E2%80%A8", b"%u2029", b"%u000A", b"x", b"/", b"..", b"shared", b"sub", b"end", b"SUB", b"'", b"rem%20",
+          b"&H", b"_", b"%u005f", b"\xd3", b"/(X(", b"/(S(", b"a))/", b"./", b"%2e%2e/", b"~", b"/WEB~1.CON", b"%E2%80%93"]
 SLOTS = [[b'"', b"\x93", b"\x94", b"%22", b"%2522", b"%E2%80%9C", b"%E2%80%9D", b"%EF%BC%82", b"%u0022", b"%U201D", b"%uFF02"],
          [b"", b"%20", b"+", b"%09", b"%0b", b"%u0020"],
          [b",", b"%2C", b"%u002C", b"%uff0c", b"%EF%BC%8C"],
@@ -46,7 +59,7 @@ SLOTS = [[b'"', b"\x93", b"\x94", b"%22", b"%2522", b"%E2%80%9C", b"%E2%80%9D", 
          [b"", b"u", b"U", b"i", b"L", b"s", b"%u0055i", b"%u0069", b"u%u0073", b"%", b"&", b"%u0025", b"%u0026", b"x"],
          [b"", b"%20"],
          [b")", b"%29", b"%u0029", b"%uFF09", b"%EF%BC%89"],
-         [b"", b"%0d"],
+         [b"", b"%0d", b"'c", b"%EF%BC%9Arem%20x", b"rem%u0020x"],
          [b"%0a", b"%0D", b"%00", b"%C2%85", b"\x85", b"%E2%80%A8", b"%E2%80%A9", b"%u2028", b"%u000a", b"%u0085", b"%u2027"]]
 
 
@@ -80,7 +93,7 @@ def query_regexes(name):
 
 class PerRegex(unittest.TestCase):
     def test_every_azure_regex_has_positive_and_near_miss(self):
-        self.assertEqual(len(PER_REGEX), len(h.APPGW_V3) + len(h.APPGW_MODSEC) + len(h.AFD))
+        self.assertEqual(len(PER_REGEX), len(h.RX_APPGW) + len(h.RX_AFD))
         for label, (pos, neg) in PER_REGEX.items():
             with self.subTest(label):
                 self.assertIn("Azure:" + label, rules(b"/x" + pos + b".txt"))
@@ -90,6 +103,45 @@ class PerRegex(unittest.TestCase):
         for u in NO_BREAKOUT:
             with self.subTest(u):
                 self.assertFalse({r for r in rules(b"/x" + u + b".txt") if r.startswith("Azure:")})
+
+    def test_v5_rules_need_every_condition(self):
+        for u, want in V5.items():
+            with self.subTest(u):
+                self.assertEqual({r for r in rules(b"/x" + u + b".txt") if r.endswith("-v5")}, want)
+
+    def test_afd5_rewrites_equal_verbatim(self):
+        orig = [re.compile(p, re.ASCII) for p in h.AFD5]
+        rnd = random.Random(13)
+        toks = ['"', "\u201c", "%u0022", ",", "\uff0c", " ", "\u2028", "%u2028", " _", "\x85", "1", "\uff11", "%u0031", "&h", "a",
+                "g", "u", "s", "\uff2c", "%u0069", "%", "&", "%u0025", ")", "\uff09", "%u0029", "%u0009", "'", "\u2018", "rem ",
+                "\uff1a", "\n", "\r", "\0", "%u000a", "x", "-", "12345", "\xe2\x80\x8b", "9"]
+        for _ in range(30000):
+            t = "".join(rnd.choice(toks) for _ in range(rnd.randint(1, 10)))
+            for i, rx in enumerate(orig):
+                self.assertEqual(bool(rx.search(t)), any(c.search(t) for c in h.RX_AFD5[i]), (i, t))
+
+    def test_appgw5_then_equals_dot_star(self):
+        def plain(p):
+            return re.compile(h.appgw5(p.replace(".*", "(?:x)")).pattern.replace(b"(?:x)", b".*"))
+        pairs = [(plain(p), h.appgw5(p)) for c in h.APPGW5 for p in c if ".*" in p]
+        self.assertEqual(len(pairs), 5)
+        rnd = random.Random(17)
+        toks = [b")", b"%u0029", b" ", b"\n", b"\r", b"'", b"%u0027", b":", b"rem", b"REM", b"%u0020", b"\x85", b"\xe2\x80\xa8",
+                b"%u000a", b"\x00", b"x", b"_"]
+        for _ in range(30000):
+            t = b"".join(rnd.choice(toks) for _ in range(rnd.randint(1, 10)))
+            for o, w in pairs:
+                self.assertEqual(bool(o.search(t)), w.search(t), (o.pattern[:30], t))
+
+    def test_appgw5_latin1_translation(self):
+        """Assumed engine model (RE2, Latin-1); the translation matched Go regexp on the verbatim values under it."""
+        g1, g4, g5 = h.RX_APPGW5[0], h.RX_APPGW5[3], h.RX_APPGW5[4]
+        self.assertTrue(g1[1].search(b"a\x93,"))
+        self.assertFalse(g1[1].search(b"a\xc2\x93,"))
+        self.assertFalse(any(rx.search("\uff09".encode()) for rx in g4))
+        self.assertTrue(g4[0].search(b",1\xa0)"))
+        self.assertTrue(g5[0].search(b")\xe2\x80\xa8"))
+        self.assertFalse(g5[0].search(")\u2029".encode()))
 
     def test_plus_is_literal_in_raw_path_but_space_in_w3c_stem(self):
         self.assertEqual(rules(b"/t_%22+,+1)%0a.txt"), {"Azure:plus-as-space"})
@@ -122,6 +174,48 @@ class Corelight(unittest.TestCase):
             u = b"".join(rnd.choice(toks) for _ in range(rnd.randint(0, 12)))
             m = h.VB_SHARED.search(u)
             self.assertEqual(bool(orig.search(u)), bool(m and h.VB_END.search(u, m.end())), u)
+
+
+class NewSources(unittest.TestCase):
+    def test_tiers(self):
+        cases = {
+            b"/x%E2%80%9Cabc%E2%80%A8.txt": ("HIGH", "CERTFR:ALE-020"),
+            b"/q?a=%EF%BC%82x%E2%80%A9": ("HIGH", "CERTFR:ALE-020"),
+            b"/(X(a))/../../x%E2%80%93y": ("HIGH", "ET:sid2072931-cookieless-genpunct-traversal"),
+            b"/(S(a))/x?%u2013/%2e%2e/%2e%2e/": ("HIGH", "ET:sid2072931-cookieless-genpunct-traversal"),
+            b"/(S(a))/./../x": ("MEDIUM", "ET:sid2072933-cookieless-traversal"),
+            b"/(X(x%c0%ae%c0%ae%c0%af..\\y": ("MEDIUM", "ET:sid2072933-cookieless-traversal"),
+            b"/(X(abc))/default.aspx": ("LOW", "ET:sid2072935-cookieless-token"),
+            b"/WEB~1.CON": ("MEDIUM", "IIS2Bleed:sid2072941-web-config-shortname"),
+            b"/app/web%7E1.*": ("MEDIUM", "IIS2Bleed:sid2072941-web-config-shortname"),
+        }
+        for uri, hit in cases.items():
+            with self.subTest(uri):
+                self.assertIn(hit, h.detect(rec(uri))[0])
+
+    def test_benign_shapes_are_silent(self):
+        for uri in (b"/x%E2%80%A8y%E2%80%9Cz", b"/x%E2%80%9Cbook%E2%80%9D.pdf", b"/(S(abcdefghij0123456789abcd))/default.aspx",
+                    b"/(X(1))/", b"/(F(a))/../../x", b"/app/(X(a))/../../x%E2%80%93", b"/(S(a1))/x/.y/z", b"/(s(a))/../../",
+                    b"/WebResource.axd?d=pynGkmcFUV13He1Qd6_TZA2&t=638000000000000000", b"/web~1/index.html",
+                    b"/~user/web.config"):
+            with self.subTest(uri):
+                self.assertFalse({r for _, r in h.detect(rec(uri))[0] if not r.startswith(("unicode-quote", "noncanonical"))})
+
+    def test_traversal_needs_cookieless_prefix_and_two_segments(self):
+        self.assertNotIn("ET:sid2072933-cookieless-traversal", rules(b"/(S(a))/../x"))
+        self.assertIn("ET:sid2072933-cookieless-traversal", rules(b"/(S(a))/..//..\\x"))
+
+    def test_iis2bleed_is_labelled_with_its_cve(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "httperr1.log"
+            p.write_bytes(b"#Fields: date time c-ip c-port s-ip s-port cs-version cs-method cs-uri sc-status s-siteid s-reason "
+                          b"s-queuename\r\n2026-12-12 10:00:00 192.0.2.90 50000 198.51.100.1 443 HTTP/2.0 GET /WEB~1.CON 404 1 "
+                          b"NotFound DefaultAppPool\r\n")
+            rc, found, _ = run(p)
+        self.assertEqual(rc, 0)
+        self.assertEqual([(f["severity"], f["cves"]) for f in found], [("MEDIUM", ["CVE-2026-145705"])])
+        r = dict(rec(b"/x%E2%80%9Cabc%E2%80%A8/WEB~1.CON"), file="f", line=1)
+        self.assertEqual(h.finding(r, *h.detect(r))["cves"], ["CVE-2026-142748", "CVE-2026-145705"])
 
 
 class Layouts(unittest.TestCase):
@@ -283,7 +377,9 @@ class Hostile(unittest.TestCase):
     def test_worst_case_lines_are_fast(self):
         n = 65536
         for u in (b"shared sub " * (n // 11), b'",1' * (n // 3), b'"' + b",1" * (n // 2), b"%u0022," + b"%u0031" * (n // 6),
-                  b"/.." + b" " * n, b"/" + b"." * n, b"\xe2\x80\x9c,1" * (n // 5)):
+                  b"/.." + b" " * n, b"/" + b"." * n, b"\xe2\x80\x9c,1" * (n // 5), b'",1)' + b"%" * n, b'",1)' + b"&" * n,
+                  b'",1)' + b"%u0030" * (n // 6), b'",1)' + b")'" * (n // 2), b'",1)' + b"),1" * (n // 3), b'"' + b"%20" * (n // 3),
+                  b"(X(a))/" + b"." * n, b"(S(a))/" + b"./" * (n // 2) + b"x", b"\xe2\x80\x9c" + b"\xe2\x80\x9d" * (n // 3)):
             for kind in ("httperr", "w3c", "raw"):
                 r = rec(b"/" + u, kind)
                 t = time.perf_counter()
@@ -331,7 +427,7 @@ class QueryParity(unittest.TestCase):
     def setUpClass(cls):
         cls.rx = {n: query_regexes(n) for n in ("nemesiis_high.kql", "nemesiis_high.spl")}
         rnd = random.Random(11)
-        cls.samples = [b"/x" + p + b".txt" for pair in PER_REGEX.values() for p in pair] + \
+        cls.samples = [b"/x" + p + b".txt" for pair in PER_REGEX.values() for p in pair] + [b"/x" + u + b".txt" for u in V5] + \
                       [b"/x" + u + b".txt" for u in NO_BREAKOUT] + \
                       [b"/a/Shared%20Sub%20x/End%09Sub", b"/a/shared%20sub/end%20sub", b"/a/shared%20subend%20sub",
                        b"/a/shared%20sub_x/end%20sub", b"/a/shared%20sub%20x_end%20sub", b"/q?a=shared+sub+%0a+end+sub"] + \
@@ -353,7 +449,9 @@ class QueryParity(unittest.TestCase):
 
     def test_azure_parity(self):
         """Exact on UTF-8 views (all a text table can hold); raw cp1252 bytes mixed with UTF-8 only the hunter sees."""
-        rx, vbsub = self.rx["nemesiis_high.kql"]["rx_azure"], self.rx["nemesiis_high.kql"]["rx_vbsub"]
+        rx = self.rx["nemesiis_high.kql"]
+        vbsub, afd5 = rx["rx_vbsub"], [rx[f"rx_afd5_{i}"] for i in range(1, 5)]
+        skip = {"Azure:plus-as-space", "Azure:AppGwV3-v5"}
         n = {"hit": 0, "miss": 0, "hunter_only": 0}
         for s in self.samples:
             r = s if isinstance(s, dict) else rec(s)
@@ -361,15 +459,16 @@ class QueryParity(unittest.TestCase):
             uris = h.views(r)[1]
             utf8 = all(re.fullmatch(rb"[\x00-\x7f]*", u) or u.decode("utf-8", "ignore").encode() == u for u in uris)
             views = {t.lower() for u in uris for t in (u.decode("utf-8", "replace"), u.decode("latin-1"))}
-            want = any(lab.startswith("Azure:") and lab != "Azure:plus-as-space" for _, lab in got)
-            q = any(rx.search(t) for t in views)
+            want = any(lab.startswith(("Azure:", "CERTFR:")) and lab not in skip for _, lab in got)
+            q = any(rx["rx_azure"].search(t) or rx["rx_afdc"].search(t) or rx["rx_certfr"].search(t)
+                    or all(a.search(t) for a in afd5) for t in views)
             with self.subTest(s if isinstance(s, bytes) else (s["file"], s["line"])):
                 self.assertEqual(any(vbsub.search(t) for t in views), ("HIGH", "Corelight:sid7709907-vb-shared-sub") in got)
                 if utf8:
                     self.assertEqual(q, want)
                     n["hit" if want else "miss"] += 1
                 else:
-                    self.assertLessEqual(q, want)
+                    self.assertLessEqual(q, want or ("HIGH", "Azure:AppGwV3-v5") in got)
                     n["hunter_only"] += want and not q
         self.assertGreater(min(n["hit"], n["miss"]), 500, n)
 
