@@ -65,6 +65,10 @@ While a run is in progress, each host shows `RUNNING` until its result arrives, 
 
 ![NemesIIS-GUI.ps1 during a run, with one host still running](docs/images/gui-running.png)
 
+The same hosts checked again after patching: two servers now report `PATCHED`, with the fix KB and the IIS out-of-band update installed and no reboot pending:
+
+![NemesIIS-GUI.ps1 after patching, with two servers now PATCHED](docs/images/gui-after-patching.png)
+
 Needs Windows with Windows PowerShell 5.1 or PowerShell 7. Remote hosts need PowerShell remoting (`Enable-PSRemoting`) and an administrator account.
 
 ## External exposure scan
