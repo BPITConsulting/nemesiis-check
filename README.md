@@ -53,11 +53,17 @@ Invoke-Command -ComputerName (Get-Content hosts.txt) -FilePath .\Check-NemesIIS.
 .\NemesIIS-GUI.ps1 -ComputerName (Get-Content hosts.txt) -NoLocal
 ```
 
+![NemesIIS-GUI.ps1 after checking this computer and three remote hosts imported from hosts.txt](docs/images/gui-results.png)
+
 - **This computer** runs the check in a separate Windows PowerShell process. The window offers to restart itself as administrator when it is not elevated.
 - **Remote hosts** (typed, or imported from a `.txt` or `.csv` list) are checked with `Invoke-Command -FilePath` over WinRM, 16 in parallel by default, optionally with other credentials or over HTTPS.
 - A host that cannot be reached gets its own `UNREACHABLE` row instead of silently missing from the results, as it would with the `Invoke-Command` example above.
 - Click a host for its `System.Web.dll` files, the versions loaded in `w3wp`, its sites and applications, the raw JSON and what to do next. Click a verdict count to filter.
 - Export to CSV (one row per host) or JSON (full output per host).
+
+While a run is in progress, each host shows `RUNNING` until its result arrives, and finished hosts can already be inspected:
+
+![NemesIIS-GUI.ps1 during a run, with one host still running](docs/images/gui-running.png)
 
 Needs Windows with Windows PowerShell 5.1 or PowerShell 7. Remote hosts need PowerShell remoting (`Enable-PSRemoting`) and an administrator account.
 
