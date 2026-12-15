@@ -10,6 +10,7 @@ It answers three questions: is this server patched, is ASP.NET Framework reachab
 | Tool | Runs on | Answers |
 |---|---|---|
 | [`Check-NemesIIS.ps1`](Check-NemesIIS.ps1) | the IIS host | Patched or vulnerable. Authoritative. |
+| [`NemesIIS-GUI.ps1`](NemesIIS-GUI.ps1) | Windows, local or over WinRM | The host check in a window, for one or many hosts. |
 | [`nemesiis_exposure.py`](nemesiis_exposure.py) | any machine | Is ASP.NET Framework serving this URL? |
 | [`hunt_iis_logs.py`](hunt_iis_logs.py) | any machine with the logs | Attempts in IIS W3C and HTTP.sys HTTPERR logs. |
 | [`queries/`](queries) | Microsoft Sentinel, Splunk | The high-confidence log rule as KQL and SPL. |
@@ -42,6 +43,23 @@ Invoke-Command -ComputerName (Get-Content hosts.txt) -FilePath .\Check-NemesIIS.
     ConvertFrom-Json | Select-Object Host, Verdict, OS, InstalledFixKBs |
     Export-Csv nemesiis.csv -NoTypeInformation
 ```
+
+### Graphical interface
+
+[`NemesIIS-GUI.ps1`](NemesIIS-GUI.ps1) is a window on top of the host check, for this computer and for remote hosts. It runs `Check-NemesIIS.ps1` unchanged and shows the result per host.
+
+```powershell
+.\NemesIIS-GUI.ps1
+.\NemesIIS-GUI.ps1 -ComputerName (Get-Content hosts.txt) -NoLocal
+```
+
+- **This computer** runs the check in a separate Windows PowerShell process. The window offers to restart itself as administrator when it is not elevated.
+- **Remote hosts** (typed, or imported from a `.txt` or `.csv` list) are checked with `Invoke-Command -FilePath` over WinRM, 16 in parallel by default, optionally with other credentials or over HTTPS.
+- A host that cannot be reached gets its own `UNREACHABLE` row instead of silently missing from the results, as it would with the `Invoke-Command` example above.
+- Click a host for its `System.Web.dll` files, the versions loaded in `w3wp`, its sites and applications, the raw JSON and what to do next. Click a verdict count to filter.
+- Export to CSV (one row per host) or JSON (full output per host).
+
+Needs Windows with Windows PowerShell 5.1 or PowerShell 7. Remote hosts need PowerShell remoting (`Enable-PSRemoting`) and an administrator account.
 
 ## External exposure scan
 
